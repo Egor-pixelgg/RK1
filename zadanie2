@@ -1,0 +1,69 @@
+#include <iostream>
+#include <thread>
+#include <vector>
+#include <semaphore>
+#include <chrono>
+#include <random>
+#include <atomic>
+#include <mutex>
+
+const int Items = 10;
+const int Machines = 3;
+
+std::counting_semaphore<Machines> machineSemaphore(Machines);
+std::counting_semaphore<Items> blankSemaphore(Items);
+
+std::atomic<int> processedCount(0);
+std::mutex printMutex;
+
+std::random_device rd;
+std::mt19937 gen(rd());
+std::uniform_int_distribution<> processTime(1, 2);
+
+void processBlank(int workerId) {
+    while (true) {
+        if (!blankSemaphore.try_acquire()) {
+            if (processedCount.load() >= Items) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+
+        machineSemaphore.acquire();
+
+        int time = processTime(gen);
+        {
+            std::lock_guard<std::mutex> lock(printMutex);
+            std::cout << "Рабочий " << workerId << " взял заготовку и начал обработку на "
+                      << time << " сек\n";
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(time));
+        processedCount++;
+
+        {
+            std::lock_guard<std::mutex> lock(printMutex);
+            std::cout << "Рабочий " << workerId << " завершил обработку, всего: "
+                      << processedCount.load() << "/10\n";
+        }
+        blankSemaphore.release();
+        machineSemaphore.release();
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(printMutex);
+        std::cout << "Рабочий " << workerId << " завершил работу (заготовки закончились)\n";
+    }
+}
+int main() {
+    std::vector<std::thread> workers;
+    for (int i = 1; i <= 4; ++i) {
+        workers.emplace_back(processBlank, i);
+    }
+    for (auto& w : workers) {
+        w.join();
+    }
+    std::cout << "Обработка завершена. Обработано: " << processedCount.load()
+              << "/10 заготовок\n";
+    return 0;
+}
